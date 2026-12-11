@@ -1,0 +1,72 @@
+#!/bin/sh
+# =====================================================================
+#  开机校时兜底 —— WAN 起来后触发  by au VX：aauuo0
+#
+#  为什么需要：
+#  这台机器没有 RTC（纽扣电池），断电重启后时钟是从零开始的。
+#  正常情况下 sysntpd 会在联网后同步好；但校园网经常封掉 UDP 123，
+#  同步不上时时间就停在错误日期，后果是：
+#    - HTTPS 证书校验失败（浏览器报证书错误，其实是路由器时间不对）
+#    - 系统日志时间对不上，出事没法对时间点
+#    - 部分认证/检测会因为时间偏差把你踢下线
+#
+#  这里做一件很保守的事：只在「年份明显不对」时才动手，
+#  从 HTTPS 响应头的 Date 取时间校一次，然后写一条系统日志。
+#  时间正常 → 什么都不做；取不到 → 什么都不做。
+# =====================================================================
+[ "$ACTION" = "ifup" ] || exit 0
+case "$INTERFACE" in
+	wan | wan6) ;;
+	*) exit 0 ;;
+esac
+
+# 放到后台跑，绝不拖住网络启动
+(
+	sleep 6
+
+	y="$(date +%Y 2>/dev/null)"
+	case "$y" in
+	20[2-3][0-9]) exit 0 ;;   # 年份正常，说明已经同步过了
+	esac
+
+	_u=''
+	for s in https://www.baidu.com https://www.aliyun.com https://www.tencent.com \
+		http://www.baidu.com; do
+		_u="$(curl -sI --connect-timeout 5 --max-time 8 "$s" 2>/dev/null |
+			tr -d '\r' | sed -n 's/^[Dd][Aa][Tt][Ee]: *//p' | head -n 1)"
+		[ -n "$_u" ] && break
+		_u="$(wget -q -S --spider --timeout=8 "$s" 2>&1 |
+			tr -d '\r' | sed -n 's/^ *[Dd][Aa][Tt][Ee]: *//p' | head -n 1)"
+		[ -n "$_u" ] && break
+	done
+	[ -n "$_u" ] || exit 0
+
+	# 形如：Mon, 08 Dec 2026 01:23:45 GMT
+	# shellcheck disable=SC2086
+	set -- $_u
+	[ $# -ge 5 ] || exit 0
+	_d="$2"
+	_mo="$3"
+	_Y="$4"
+	_t="$5"
+
+	case "$_mo" in
+	Jan) _m=01 ;; Feb) _m=02 ;; Mar) _m=03 ;; Apr) _m=04 ;;
+	May) _m=05 ;; Jun) _m=06 ;; Jul) _m=07 ;; Aug) _m=08 ;;
+	Sep) _m=09 ;; Oct) _m=10 ;; Nov) _m=11 ;; Dec) _m=12 ;;
+	*) exit 0 ;;
+	esac
+	case "$_d" in [0-9] | [0-9][0-9]) ;; *) exit 0 ;; esac
+	case "$_d" in [0-9]) _d="0$_d" ;; esac   # busybox date 认 YYYY-MM-DD，日补零更保险
+	case "$_Y" in 20[2-3][0-9]) ;; *) exit 0 ;; esac
+	case "$_t" in
+	[0-9][0-9]:[0-9][0-9]:[0-9][0-9]) ;;
+	*) exit 0 ;;
+	esac
+
+	# HTTP 头里的时间是 UTC，用 TZ=UTC 让 busybox date 按 UTC 解释再写回时钟
+	TZ=UTC date -s "$_Y-$_m-$_d $_t" >/dev/null 2>&1 || exit 0
+	logger -t timefix "UDP 123 没同步上，已按 HTTPS 响应头校时：$_Y-$_m-$_d $_t UTC"
+) >/dev/null 2>&1 &
+
+exit 0

@@ -95,20 +95,44 @@ take_lock() {
 	trap 'rmdir "$LOCK" 2>/dev/null' EXIT
 }
 
+# 兜底 kill：init 脚本有时杀不掉（进程是手动拉起的、pidfile 被删过），
+# 而"以为停了其实还在跑"会让整套对照实验失效——所以停完再验证一次。
+kill_engine() {
+	pgrep -f "/usr/bin/$1" >/dev/null 2>&1 || return 0
+	pkill -f "/usr/bin/$1" >/dev/null 2>&1
+	sleep 1
+	pgrep -f "/usr/bin/$1" >/dev/null 2>&1 && pkill -9 -f "/usr/bin/$1" >/dev/null 2>&1
+	return 0
+}
+
+# UA-Mask 的 fw4 规则：进程一死，redirect 到 :12032 就成了 80 端口黑洞
+clean_uamask_nft() {
+	nft delete chain inet fw4 UAmask_prerouting_before >/dev/null 2>&1
+	nft delete chain inet fw4 UAmask_output_after      >/dev/null 2>&1
+	if [ -n "$(uci -q get firewall.UAmask)" ]; then
+		uci -q delete firewall.UAmask
+		uci -q commit firewall
+	fi
+}
+
 stop_ua3f() {
 	[ -x "$INIT/ua3f" ] && "$INIT/ua3f" stop >/dev/null 2>&1
 	sleep 1
+	kill_engine ua3f
 }
 
 stop_ua2f() {
 	[ -x "$INIT/ua2f" ] && "$INIT/ua2f" stop >/dev/null 2>&1
 	[ -x "$INIT/ua2f-ttl" ] && "$INIT/ua2f-ttl" stop >/dev/null 2>&1
 	sleep 1
+	kill_engine ua2f
 }
 
 stop_uamask() {
 	[ -x "$INIT/UAmask" ] && "$INIT/UAmask" stop >/dev/null 2>&1
 	sleep 1
+	kill_engine UAmask
+	clean_uamask_nft
 }
 
 # UA-Mask 只改 UA，不碰 TTL，所以 TTL 交给 ua2f-ttl 这个独立服务（它不依赖 UA2F 本体）
