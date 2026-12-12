@@ -304,11 +304,21 @@ done
 
 # curl merges every --data option with '&', and --data-urlencode
 # escapes the account, so special characters cannot break it.
+# 密码放进临时文件再交给 curl，避免明文出现在 ps 的命令行里
+PWF=$(mktemp 2>/dev/null) || PWF="/tmp/authpw.$$"
+( umask 077; printf '%s' "$PASSWORD" >"$PWF" ) 2>/dev/null
+trap 'rm -f "$BODY_FILE" "$PWF"' EXIT
+if [ -s "$PWF" ] || [ -z "$PASSWORD" ]; then
+    PASSWD_ARG="passwd@$PWF"
+else
+    PASSWD_ARG="passwd=$PASSWORD"
+fi
+
 RESPONSE=$(curl -s -m "$POST_TIMEOUT" -A "$UA" -X POST \
     -H "Content-Type: application/x-www-form-urlencoded" \
     --data @"$BODY_FILE" \
     --data-urlencode "userId=$USERNAME" \
-    --data-urlencode "passwd=$PASSWORD" \
+    --data-urlencode "$PASSWD_ARG" \
     --data "remInfo=on" \
     "$PORTAL_URL" 2>&1)
 

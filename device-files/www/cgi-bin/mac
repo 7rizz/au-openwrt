@@ -1,6 +1,27 @@
 #!/bin/sh
 # WAN MAC 工具（应急用）：随机化 / 恢复 / 自定义   by au VX：aauuo0
 O=/etc/mac-orig
+
+# 这个页面能改 WAN MAC（进而换掉认证身份），必须只给已登录 LuCI 的人用。
+cg_auth() {
+	for c in $(printf '%s' "${HTTP_COOKIE:-}" | tr ';' ' '); do
+		case "$c" in
+		sysauth*=*)
+			s="${c#*=}"
+			[ -n "$s" ] || continue
+			[ -f "/tmp/luci-sessions/$s" ] && return 0
+			[ -f "/tmp/luci-sessions/$s.json" ] && return 0
+			ubus call session get "{\"ubus_rpc_session\":\"$s\"}" 2>/dev/null | grep -q '"username"' && return 0
+			ubus call session list 2>/dev/null | grep -q "\"$s\"" && return 0
+			;;
+		esac
+	done
+	return 1
+}
+if [ -f /etc/device-ui.auth ] && ! cg_auth; then
+	printf 'Status: 403 Forbidden\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\n\r\n<!DOCTYPE html><meta charset="utf-8"><p style="font-family:sans-serif;padding:24px">需要先登录路由器后台（<a href="/cgi-bin/luci">/cgi-bin/luci</a>）才能使用 WAN MAC 工具。</p>\n'
+	exit 0
+fi
 WANDEV="$(uci -q get network.wan.device)"; [ -n "$WANDEV" ] || WANDEV="$(ip route show default 2>/dev/null | awk '/^default/{print $5;exit}')"
 curmac() { ip link show "$WANDEV" 2>/dev/null | awk '/link\/ether/{print $2;exit}'; }
 randmac() { awk 'BEGIN{srand();s="26";for(i=1;i<=5;i++) s=s sprintf(":%02x", int(rand()*256)); print s}'; }

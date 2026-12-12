@@ -10,11 +10,35 @@
 
 # 先不输出 HTTP 头：要等 QUERY_STRING 解析完，才知道这次是「页面 / ajax / 保存 / 诊断」
 
-A=/tmp/_arp.txt
-W=/tmp/_wifi.txt
-ROWS=/tmp/_rows.html
+A=/tmp/_arp.$$
+W=/tmp/_wifi.$$
+ROWS=/tmp/_rows.$$.html
 M=/etc/device-names
+MT=/tmp/_names.$$
 [ -f "$M" ] || : >"$M"
+
+# /cgi-bin/* 由 uhttpd 直接执行，不经过 LuCI 的登录校验。这里自己校验一遍，
+# 否则同网段任何人打开 /cgi-bin/devices 都能看设备列表、改备注。
+cg_auth() {
+	for c in $(printf '%s' "${HTTP_COOKIE:-}" | tr ';' ' '); do
+		case "$c" in
+		sysauth*=*)
+			s="${c#*=}"
+			[ -n "$s" ] || continue
+			[ -f "/tmp/luci-sessions/$s" ] && return 0
+			[ -f "/tmp/luci-sessions/$s.json" ] && return 0
+			ubus call session get "{\"ubus_rpc_session\":\"$s\"}" 2>/dev/null | grep -q '"username"' && return 0
+			ubus call session list 2>/dev/null | grep -q "\"$s\"" && return 0
+			;;
+		esac
+	done
+	return 1
+}
+if [ -f /etc/device-ui.auth ] && ! cg_auth; then
+	printf 'Status: 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\n\r\n需要先登录路由器后台（/cgi-bin/luci）才能查看这个页面。\n'
+	exit 0
+fi
+trap 'rm -f "$A" "$A.mac" "$W" "$ROWS" "$MT" 2>/dev/null' EXIT
 
 # ---------- 工具 ----------
 urldec() {
@@ -35,12 +59,13 @@ cname() { sed -n "s/^$1=//p" "$M" 2>/dev/null | head -n1; }
 # ---------- 备注保存 ----------
 qm="$(printf '%s' "$QUERY_STRING" | sed -n 's/.*mac=\([0-9a-fA-F:]*\).*/\1/p')"
 qn="$(printf '%s' "$QUERY_STRING" | sed -n 's/.*name=\([^&]*\).*/\1/p' | urldec)"
+qn="$(printf '%s' "$qn" | tr -d '\r\n')"
 qn="$(printf '%s' "$qn" | tr -d '|=<>&"'"'"'')"
 qs="$(printf '%s' "$QUERY_STRING" | sed -n 's/.*save=1.*/1/p')"
 if [ -n "$qm" ]; then
-	grep -v "^$qm=" "$M" >"$M.tmp" 2>/dev/null
-	[ -n "$qn" ] && printf '%s=%s\n' "$qm" "$qn" >>"$M.tmp"
-	mv "$M.tmp" "$M" 2>/dev/null
+	grep -v "^$qm=" "$M" >"$MT" 2>/dev/null
+	[ -n "$qn" ] && printf '%s=%s\n' "$qm" "$qn" >>"$MT"
+	mv "$MT" "$M" 2>/dev/null
 	if [ "$qs" = "1" ]; then
 		printf 'Content-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\n\r\n'
 		printf 'ok'

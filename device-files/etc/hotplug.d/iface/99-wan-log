@@ -1,4 +1,9 @@
 #!/bin/sh
 # WAN 口每次 up/down 都记一笔，方便事后对时间点  by au VX：aauuo0
 [ "$INTERFACE" = "wan" ] || exit 0
-echo "$(date '+%m-%d %H:%M:%S') $ACTION $INTERFACE" >>/tmp/wan-flap.log
+L=/tmp/wan-flap.log
+echo "$(date '+%m-%d %H:%M:%S') $ACTION $INTERFACE" >>"$L"
+# /tmp 是内存盘，长期跑要限体积，否则重启前会被一直写下去
+if [ "$(wc -c <"$L" 2>/dev/null || echo 0)" -gt 65536 ]; then
+	tail -c 32768 "$L" >"$L.tmp" 2>/dev/null && mv "$L.tmp" "$L"
+fi

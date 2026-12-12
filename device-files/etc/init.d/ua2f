@@ -496,6 +496,12 @@ setup_firewall() {
 }
 
 start_service() {
+
+	# 引擎互斥：只允许 /etc/ua-engine.active 里的那个引擎启动
+	if [ -r /usr/libexec/ua-engine-lib.sh ]; then
+		. /usr/libexec/ua-engine-lib.sh
+		ua_guard ua2f || return 1
+	fi
 	config_load "$NAME"
 
 	local enabled

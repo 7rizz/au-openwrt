@@ -30,14 +30,14 @@ echo "  ua = $(printf '%s' "$ua" | cut -c1-64)…"
 
 say "UA3F 进程与 nft 规则"
 pgrep -f /usr/bin/ua3f >/dev/null 2>&1 && echo "  进程：在跑" || echo "  进程：没跑"
-nft list table inet ua3f >/dev/null 2>&1 && echo "  nft 表 inet ua3f：已下发" || echo "  nft 表 inet ua3f：没有"
+nft list ruleset 2>/dev/null | grep -qi 'tproxy' && echo "  TPROXY 规则：已下发" || echo "  TPROXY 规则：没有"
 ttl="$(nft list ruleset 2>/dev/null | sed -n 's/.*ip ttl set \([0-9]*\).*/\1/p' | head -n1)"
 [ -n "$ttl" ] && echo "  实际 TTL 规则：$ttl" || echo "  实际 TTL 规则：没看到"
 
 say "UA2F"
 if [ -x /etc/init.d/ua2f ]; then
 	pgrep -f /usr/bin/ua2f >/dev/null 2>&1 && echo "  进程：在跑（和 UA3F 只能二选一）" || echo "  进程：没跑"
-	nft list table inet ua2f >/dev/null 2>&1 && echo "  NFQUEUE 规则：已下发" || echo "  NFQUEUE 规则：没有"
+	nft list ruleset 2>/dev/null | grep -q 'queue num 10010' && echo "  NFQUEUE 规则：已下发" || echo "  NFQUEUE 规则：没有"
 else
 	echo "  未安装"
 fi

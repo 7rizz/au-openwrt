@@ -35,7 +35,8 @@ probe_dns()  { nslookup baidu.com 127.0.0.1 >/dev/null 2>&1 && echo up || echo d
 
 last=""
 i=0
-while [ "$i" -lt $((MIN * 60)) ]; do
+while [ "$i" -lt "$MIN" ]; do
+	i=$((i + 1))
 	ic="$(probe_icmp)"; ht="$(probe_http)"; dn="$(probe_dns)"
 	ua="$(pgrep -f /usr/bin/ua3f 2>/dev/null | head -n1)"
 	ct="$(cat /proc/sys/net/netfilter/nf_conntrack_count 2>/dev/null)"
@@ -44,8 +45,9 @@ while [ "$i" -lt $((MIN * 60)) ]; do
 		note "STATE $cur conntrack=${ct:-?}"
 		last="$cur"
 	fi
-	i=$((i + 1))
-	[ $((i % 60)) -eq 0 ] && note "BEAT $cur"
+	note "BEAT $cur"
+	# 每分钟一轮；没有 sleep 的话一分钟能打几千轮，直接把路由器打趴
+	[ "$i" -lt "$MIN" ] && sleep 60
 done
 
 note "# 采样结束，附系统日志（最近 120 条相关）"

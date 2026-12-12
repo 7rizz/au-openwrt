@@ -332,13 +332,12 @@ start_service() {
         return 1
     fi
 
-    # ==== 本地补丁：和 UA3F / UA2F 互斥 ====
-    # 三个引擎都会接管出站流量，同时开必然互相抢包。
-    # 从「防检测引擎」页切换时那边会先停掉另外两个；这里再兜一层，
-    # 防止有人在「UA-Mask 高级设置」里直接勾启用，导致两套规则并存。
-    if pgrep -f '/usr/bin/ua3f' >/dev/null 2>&1 || pgrep -f '/usr/bin/ua2f' >/dev/null 2>&1; then
-        logger -t "$NAME" "UA3F/UA2F 正在运行，本次拒绝启动（请到「防检测引擎」页切换引擎）"
-        return 1
+    # ==== 引擎互斥：只允许 /etc/ua-engine.active 里的那个引擎启动 ====
+    # 状态文件由 ua-engine / 网页后端写。这里兜一层，防止有人在
+    # 「UA-Mask 高级设置」里直接勾启用，导致两套 redirect 规则并存。
+    if [ -r /usr/libexec/ua-engine-lib.sh ]; then
+        . /usr/libexec/ua-engine-lib.sh
+        ua_guard UAmask || return 1
     fi
 
     local proxy_host

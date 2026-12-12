@@ -9,6 +9,19 @@ STOP=10
 
 apply() {
 	[ "$(uci -q get ua2f.main.fix_ttl)" = "1" ] || return 0
+	# 引擎互斥：以 /etc/ua-engine.active 为准。开机顺序是 S99ua2f -> S99ua2f-ttl -> S99ua3f，
+	# 只靠 pgrep 判 UA3F 是判不到的（那时 UA3F 还没起），会各插一条 TTL 规则。
+	if [ -r /usr/libexec/ua-engine-lib.sh ]; then
+		. /usr/libexec/ua-engine-lib.sh
+		case "$(ua_active)" in
+			# uamask 自己不碰 TTL，也要让 TTL 规则生效，否则重启后漏一项
+			ua2f|uamask|off) ;;
+			*)
+				logger -t ua2f-ttl "当前激活引擎是 $(ua_active)，跳过 TTL 规则"
+				return 0
+				;;
+		esac
+	fi
 	# UA3F 在跑就别插第二条 TTL 规则
 	if pgrep -f /usr/bin/ua3f >/dev/null 2>&1; then
 		logger -t ua2f-ttl "UA3F 运行中，跳过 TTL 规则"

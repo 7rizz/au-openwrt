@@ -128,7 +128,8 @@ if ! mkdir "$LOCK_DIR" 2>/dev/null; then
     mkdir "$LOCK_DIR" || { echo "cannot create lock $LOCK_DIR"; exit 1; }
 fi
 echo $$ >"$PID_FILE"
-trap 'rm -rf "$LOCK_DIR"' EXIT INT TERM
+trap 'rm -rf "$LOCK_DIR"' EXIT
+trap 'rm -rf "$LOCK_DIR"; exit 0' INT TERM
 
 [ -x "$AUTH_SCRIPT" ] || {
     echo "ERROR: $AUTH_SCRIPT not found or not executable"
@@ -150,7 +151,12 @@ while :; do
         log "OFFLINE (miss #$misses) -> running $AUTH_SCRIPT"
 
         t0=$(now)
-        out=$("$AUTH_SCRIPT" 2>&1)
+        # 认证脚本卡死会把整个检测循环拖住，也给个硬上限
+        if command -v timeout >/dev/null 2>&1; then
+            out=$(timeout 60 "$AUTH_SCRIPT" 2>&1)
+        else
+            out=$("$AUTH_SCRIPT" 2>&1)
+        fi
         t1=$(now)
         printf '%s\n' "$out" >"$DETAIL_FILE" 2>/dev/null
 

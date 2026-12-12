@@ -19,7 +19,7 @@ PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 
 INIT=/etc/init.d
-LOCK=/tmp/ua-engine-web.lock
+. /usr/libexec/ua-engine-lib.sh   # 互斥公共实现：锁 + 状态文件
 
 UA_WINDOWS='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
 UA_IPHONE='Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1'
@@ -79,21 +79,10 @@ status() {
 		*1*1*) echo "conflict=1" ;;
 		*)     echo "conflict=0" ;;
 	esac
+	echo "active=$(ua_state)"
 	echo "now=$(date +%s)"
 }
 
-take_lock() {
-	local i=0
-	while ! mkdir "$LOCK" 2>/dev/null; do
-		i=$((i + 1))
-		if [ "$i" -ge 12 ]; then
-			rmdir "$LOCK" 2>/dev/null
-			mkdir "$LOCK" 2>/dev/null && break
-		fi
-		sleep 0.35
-	done
-	trap 'rmdir "$LOCK" 2>/dev/null' EXIT
-}
 
 # 兜底 kill：init 脚本有时杀不掉（进程是手动拉起的、pidfile 被删过），
 # 而"以为停了其实还在跑"会让整套对照实验失效——所以停完再验证一次。
@@ -133,6 +122,10 @@ stop_uamask() {
 	sleep 1
 	kill_engine UAmask
 	clean_uamask_nft
+	# 切走时把「配置启用」也复位，否则 status 里一直显示启用中，开机还会多一次被闸门拦下的尝试
+	[ -x "$INIT/UAmask" ] && "$INIT/UAmask" disable >/dev/null 2>&1
+	uci -q set UAmask.enabled.enabled='0'
+	uci -q commit UAmask
 }
 
 # UA-Mask 只改 UA，不碰 TTL，所以 TTL 交给 ua2f-ttl 这个独立服务（它不依赖 UA2F 本体）
@@ -175,6 +168,7 @@ start_uamask() {
 	ttl="$(cfg ua3f.main.l3_rewrite_ttl_value)"
 	ttl_for_uamask "$ttl"
 
+	ua_set_state uamask
 	[ -x "$INIT/UAmask" ] && "$INIT/UAmask" enable >/dev/null 2>&1
 	[ -x "$INIT/UAmask" ] && "$INIT/UAmask" restart >/dev/null 2>&1
 	sleep 1
@@ -192,6 +186,7 @@ start_ua3f() {
 	uci -q set ua3f.enabled.enabled='1'
 	uci -q commit ua2f
 	uci -q commit ua3f
+	ua_set_state ua3f
 	[ -x "$INIT/ua3f" ] && "$INIT/ua3f" enable >/dev/null 2>&1
 	[ -x "$INIT/ua3f" ] && "$INIT/ua3f" start >/dev/null 2>&1
 	sleep 1
@@ -206,6 +201,7 @@ start_ua2f() {
 	uci -q set ua2f.enabled.enabled='1'
 	uci -q commit ua3f
 	uci -q commit ua2f
+	ua_set_state ua2f
 	[ -x "$INIT/ua2f" ] && "$INIT/ua2f" enable >/dev/null 2>&1
 	[ -x "$INIT/ua2f" ] && "$INIT/ua2f" start >/dev/null 2>&1
 	[ -x "$INIT/ua2f-ttl" ] && "$INIT/ua2f-ttl" enable >/dev/null 2>&1
@@ -304,7 +300,7 @@ status)
 	status
 	;;
 start)
-	take_lock
+	take_lock || exit 1
 	case "$2" in
 	ua3f) [ -x "$INIT/ua3f" ] || { echo "msg=UA3F 未安装"; status; exit 0; }; start_ua3f ;;
 	ua2f) [ -x "$INIT/ua2f" ] || { echo "msg=UA2F 未安装"; status; exit 0; }; start_ua2f ;;
@@ -318,12 +314,13 @@ start)
 	status
 	;;
 stop)
-	take_lock
+	take_lock || exit 1
 	case "$2" in
 	ua3f)
 		stop_ua3f
 		[ -x "$INIT/ua3f" ] && "$INIT/ua3f" disable >/dev/null 2>&1
 		uci -q set ua3f.enabled.enabled='0'; uci -q commit ua3f
+		[ "$(ua_state)" = "ua3f" ] && ua_set_state off
 		echo "msg=UA3F 已停止（并取消开机自启）"
 		;;
 	ua2f)
@@ -331,6 +328,7 @@ stop)
 		[ -x "$INIT/ua2f" ] && "$INIT/ua2f" disable >/dev/null 2>&1
 		[ -x "$INIT/ua2f-ttl" ] && "$INIT/ua2f-ttl" disable >/dev/null 2>&1
 		uci -q set ua2f.enabled.enabled='0'; uci -q commit ua2f
+		[ "$(ua_state)" = "ua2f" ] && ua_set_state off
 		echo "msg=UA2F 已停止（并取消开机自启）"
 		;;
 	uamask)
@@ -340,6 +338,7 @@ stop)
 		[ -x "$INIT/ua2f-ttl" ] && "$INIT/ua2f-ttl" stop >/dev/null 2>&1
 		[ -x "$INIT/ua2f-ttl" ] && "$INIT/ua2f-ttl" disable >/dev/null 2>&1
 		nft delete table ip ua2f_ttl 2>/dev/null
+		[ "$(ua_state)" = "uamask" ] && ua_set_state off
 		echo "msg=UA-Mask 已停止（并取消开机自启、撤掉 TTL 规则）"
 		;;
 	all)
@@ -355,6 +354,7 @@ stop)
 		uci -q set ua2f.enabled.enabled='0'
 		uci -q commit ua3f
 		uci -q commit ua2f
+		ua_set_state off
 		echo "msg=两个引擎都停了，开机也不会自启（自动登录 netcheck 不受影响）"
 		;;
 	*) echo "msg=用法: stop ua3f|ua2f|all" ;;
@@ -362,12 +362,12 @@ stop)
 	status
 	;;
 mode)
-	take_lock
+	take_lock || exit 1
 	set_mode "$2"
 	status
 	;;
 persona)
-	take_lock
+	take_lock || exit 1
 	set_persona "$2"
 	status
 	;;

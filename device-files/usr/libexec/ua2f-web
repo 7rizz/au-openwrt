@@ -77,10 +77,10 @@ case "$1" in
 		;;
 	ttl_off) ttl_off ;;
 
-	start)   /etc/init.d/ua2f enable >/dev/null 2>&1; /etc/init.d/ua2f start; [ "$(uci -q get ua2f.main.fix_ttl)" = "1" ] && "$0" ttl_on; ;;
-	stop)    /etc/init.d/ua2f stop ;;
+	start)   /usr/libexec/ua-engine-web start ua2f | sed -n 's/^msg=//p'; [ "$(uci -q get ua2f.main.fix_ttl)" = "1" ] && "$0" ttl_on; ;;
+	stop)    /usr/libexec/ua-engine-web stop ua2f | sed -n 's/^msg=//p' ;;
 	restart) restart_ua2f; echo "已重启" ;;
-	disable) /etc/init.d/ua2f stop; /etc/init.d/ua2f disable; echo "已停用并取消自启" ;;
+	disable) /usr/libexec/ua-engine-web stop ua2f | sed -n 's/^msg=//p' ;;
 
 	set_fw)     uci -q set ua2f.firewall.handle_fw="$2";      uci -q commit ua2f; restart_ua2f ;;
 	set_lan)    uci -q set ua2f.firewall.handle_intranet="$2";uci -q commit ua2f; restart_ua2f ;;
