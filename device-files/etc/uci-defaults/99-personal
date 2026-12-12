@@ -143,6 +143,9 @@ fi
 [ -x /etc/init.d/ua2f-ttl ] && /etc/init.d/ua2f-ttl enable >/dev/null 2>&1
 # 崩溃取证：panic / OOM / 卡死 / 无线驱动错误都写进 /root/crash.log（重启不丢）
 [ -x /etc/init.d/crashlog ] && /etc/init.d/crashlog enable
+# 内存守卫：UA3F 用 splice，批量连接会把内核页吃光；见底时先重启 UA3F，
+# 把「整机被看门狗复位」降级成「断流几秒」。日志 /root/memguard.log
+[ -x /etc/init.d/memguard ] && /etc/init.d/memguard enable
 
 # 校园网自动登录两套（顺枫 netcheck / 润泽 drcomauth）都【默认关闭】，
 # 需要时在「服务」对应页面点「开启开机自启」+「启动」，或
